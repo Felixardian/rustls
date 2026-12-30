@@ -130,7 +130,8 @@ macro_rules! extension_struct {
           )+
         } $( + {
           $(
-            $(#[$meta_attr:meta])*
+            $(#[doc = $meta_doc:literal])*
+            $(#[cfg($meta_cfg:meta)])?
             $meta_vis:vis $meta_slot:ident : $meta_ty:ty,
           )+
         })*
@@ -144,7 +145,8 @@ macro_rules! extension_struct {
               $item_vis $item_slot: Option<$item_ty>,
             )+
             $($(
-              $(#[$meta_attr])*
+              $(#[doc = $meta_doc])*
+              $(#[cfg($meta_cfg)])?
               $meta_vis $meta_slot: $meta_ty,
             )+)*
         }
@@ -320,6 +322,7 @@ macro_rules! extension_struct {
                     }
                 )*
                 $($(
+                    $(#[cfg($meta_cfg)])?
                     ds.field(stringify!($meta_slot), &self.$meta_slot);
                 )+)*
                 ds.finish_non_exhaustive()

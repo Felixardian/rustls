@@ -389,7 +389,13 @@ fn emit_client_hello_for_retry(
 
     #[cfg(feature = "netlab-hooks")]
     if let Some(hooks) = &config.hello_hooks {
-        hooks.apply(&mut chp_payload, retryreq.is_some())?;
+        hooks.apply(
+            &mut chp_payload,
+            retryreq.is_some(),
+            retryreq
+                .and_then(|hrr| hrr.key_share)
+                .is_some(),
+        )?;
         // HRR checks the echo and reuses the first flight's final session id.
         input.session_id = chp_payload.session_id;
     }

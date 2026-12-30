@@ -54,6 +54,7 @@ fn config(plan: Vec<Share>, binding: Arc<Binding>) -> ClientConfig {
         extensions: Some(ORDER.to_vec()),
         key_shares: Some(plan),
         binding: Some(binding),
+        profile: None,
     }));
     c
 }
@@ -296,4 +297,55 @@ fn a_cached_ticket_cannot_be_rebound() {
     let (mut first, mut server) = make_pair_for_configs(c.clone(), s);
     do_handshake(&mut first, &mut server);
     assert!(matches!(client(c), Err(Error::General(reason)) if reason.contains("fresh")));
+}
+
+#[test]
+fn wire_profile_is_send_only_and_checked_before_binding() {
+    use rustls::client::netlab::WireProfile;
+    let binding = Arc::new(Binding::default());
+    let make = || {
+        let mut c = config(vec![Share::Independent(X)], binding.clone());
+        let h = Arc::get_mut(c.hello_hooks.as_mut().unwrap()).unwrap();
+        h.extensions
+            .as_mut()
+            .unwrap()
+            .extend([18, 21, 65281]);
+        h.profile = Some(WireProfile {
+            cipher_suites: vec![0x1a1a, 0x1301, 0x1302, 0x1303, 0xc02f],
+            signature_schemes: vec![0x0403, 0x0804],
+            grease_group: Some(0x2a2a),
+            grease_version: Some(0x3a3a),
+            advertise_tls12: true,
+            extra_extensions: vec![(18, vec![])],
+            ..Default::default()
+        });
+        c
+    };
+    for bad in [0, 41, 43, 51, 0xffff] {
+        let mut c = make();
+        let h = Arc::get_mut(c.hello_hooks.as_mut().unwrap()).unwrap();
+        *h.extensions
+            .as_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|t| **t == 18)
+            .unwrap() = bad;
+        h.profile
+            .as_mut()
+            .unwrap()
+            .extra_extensions[0]
+            .0 = bad;
+        assert!(client(c).is_err());
+    }
+    let mut c = make();
+    let h = Arc::get_mut(c.hello_hooks.as_mut().unwrap()).unwrap();
+    h.profile
+        .as_mut()
+        .unwrap()
+        .cipher_suites
+        .retain(|t| *t != 0x1301);
+    assert!(client(c).is_err());
+    assert!(binding.0.lock().unwrap().is_empty());
+    client(make()).unwrap();
+    assert!(!binding.0.lock().unwrap().is_empty());
 }

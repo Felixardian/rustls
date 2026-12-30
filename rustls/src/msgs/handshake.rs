@@ -983,6 +983,10 @@ extension_struct! {
 
         /// Extensions that must appear contiguously.
         pub(crate) contiguous_extensions: Vec<ExtensionType>,
+
+        /// Send-only profile fields. Never added to the decoder or accepted responses.
+        #[cfg(feature = "netlab-hooks")]
+        pub(crate) profile_fields: Vec<(ExtensionType, Vec<u8>)>,
     }
 }
 
@@ -1015,6 +1019,8 @@ impl ClientExtensions<'_> {
             encrypted_client_hello_outer,
             order_seed,
             contiguous_extensions,
+            #[cfg(feature = "netlab-hooks")]
+            profile_fields,
         } = self;
         ClientExtensions {
             server_name: server_name.map(|x| x.into_owned()),
@@ -1043,6 +1049,8 @@ impl ClientExtensions<'_> {
             encrypted_client_hello_outer,
             order_seed,
             contiguous_extensions,
+            #[cfg(feature = "netlab-hooks")]
+            profile_fields,
         }
     }
 
@@ -1110,6 +1118,17 @@ impl<'a> Codec<'a> for ClientExtensions<'a> {
 
         let body = LengthPrefixedBuffer::new(ListLength::U16, bytes);
         for item in order {
+            #[cfg(feature = "netlab-hooks")]
+            if let Some((_, data)) = self
+                .profile_fields
+                .iter()
+                .find(|(ty, _)| *ty == item)
+            {
+                item.encode(body.buf);
+                let field = LengthPrefixedBuffer::new(ListLength::U16, body.buf);
+                field.buf.extend_from_slice(data);
+                continue;
+            }
             self.encode_one(item, body.buf);
         }
     }
