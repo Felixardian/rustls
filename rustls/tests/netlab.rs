@@ -396,3 +396,65 @@ fn bound_exchange_must_match_plan_and_is_not_restarted_for_reuse() {
     let (result, _) = start(vec![Share::Independent(NamedGroup::secp256r1)]);
     assert!(matches!(result, Err(Error::General(s)) if s == "start failed"));
 }
+
+#[test]
+fn catalogue_compatibility_fields_are_bounded_before_binding() {
+    use rustls::client::netlab::WireProfile;
+    let binding = Arc::new(Binding::default());
+    let make = |fields: Vec<(u16, Vec<u8>)>| {
+        let mut c = config(vec![Share::Independent(X)], binding.clone());
+        let h = Arc::get_mut(c.hello_hooks.as_mut().unwrap()).unwrap();
+        let order = h.extensions.as_mut().unwrap();
+        order.retain(|code| *code != 23);
+        order.extend(fields.iter().map(|(id, _)| *id));
+        h.profile = Some(WireProfile {
+            cipher_suites: vec![0x1301, 0x1302, 0x1303],
+            signature_schemes: vec![0x0403, 0x0804],
+            extra_extensions: fields,
+            ..Default::default()
+        });
+        c
+    };
+    for body in [
+        vec![],
+        vec![0, 0],
+        vec![0, 1, 0],
+        vec![0, 2, 1],
+        vec![0, 2, 2, 1],
+        vec![0, 3, 1, 1, 0],
+        vec![0, 3, 1, 1, 2],
+        vec![0, 1, 1, 1],
+        [vec![0, 255, 254], vec![1; 254]].concat(),
+    ] {
+        assert!(client(make(vec![(0xca34, body)])).is_err());
+    }
+    for fields in [
+        vec![(30031, vec![])],
+        vec![(30032, vec![0])],
+        vec![(30032, vec![]), (30032, vec![])],
+        vec![(0xca34, vec![0, 2, 1, 1]), (0xca34, vec![0, 2, 1, 2])],
+    ] {
+        assert!(client(make(fields)).is_err());
+    }
+    assert!(binding.0.lock().unwrap().is_empty());
+    client(make(vec![
+        (30032, vec![]),
+        (0xca34, vec![0, 5, 1, 1, 2, 2, 3]),
+    ]))
+    .unwrap();
+    let wire = std::mem::take(&mut *binding.0.lock().unwrap());
+    assert!(
+        wire.windows(4)
+            .any(|w| w == [0x75, 0x50, 0, 0])
+    );
+    assert!(
+        wire.windows(11)
+            .any(|w| w == [0xca, 0x34, 0, 7, 0, 5, 1, 1, 2, 2, 3])
+    );
+    client(make(vec![(
+        0xca34,
+        [vec![0, 254, 253], vec![1; 253]].concat(),
+    )]))
+    .unwrap();
+    assert!(!binding.0.lock().unwrap().is_empty());
+}

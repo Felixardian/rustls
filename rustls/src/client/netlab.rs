@@ -178,7 +178,9 @@ pub struct WireProfile {
     /// Append the two historical FFDHE identifiers (no active key exchanges).
     pub ffdhe_tail: bool,
     /// Send-only SCT, record limit, delegated credentials, ALPS, dummy
-    /// outer ECH and GREASE bodies. Cannot override a rustls extension.
+    /// outer ECH, empty Channel ID (30032), trust anchor IDs and GREASE.
+    /// These do not configure a signing identity or change certificate trust.
+    /// Cannot override a rustls extension.
     pub extra_extensions: Vec<(u16, Vec<u8>)>,
 }
 
@@ -189,6 +191,24 @@ fn invalid_profile() -> Error {
 fn is_grease(value: u16) -> bool {
     let [a, b] = value.to_be_bytes();
     a == b && a & 15 == 10
+}
+
+// The catalogue uses a nonempty vec16 of nonempty vec8 identifiers.
+// Bound the entire field before walking it, and reject truncated tails.
+fn valid_anchor_ids(body: &[u8]) -> bool {
+    if !(4..=256).contains(&body.len())
+        || usize::from(u16::from_be_bytes([body[0], body[1]])) != body.len() - 2
+    {
+        return false;
+    }
+    let mut ids = &body[2..];
+    while let Some((&len, rest)) = ids.split_first() {
+        if len == 0 || usize::from(len) > rest.len() {
+            return false;
+        }
+        ids = &rest[usize::from(len)..];
+    }
+    true
 }
 
 impl WireProfile {
@@ -248,6 +268,11 @@ impl WireProfile {
                 .map(SignatureScheme::from)
                 .collect(),
         );
+        // Generated profiles can omit the compatibility-only EMS request.
+        // The TLS 1.3-only check above is mandatory for this path.
+        if !order.contains(&23) {
+            exts.extended_master_secret_request = None;
+        }
         if order.contains(&65281) {
             exts.renegotiation_info = Some(PayloadU8::empty());
         }
@@ -288,7 +313,8 @@ impl WireProfile {
         for (code, body) in &self.extra_extensions {
             let ty = ExtensionType::from(*code);
             let valid = match *code {
-                18 => body.is_empty(),
+                18 | 30032 => body.is_empty(),
+                0xca34 => valid_anchor_ids(body),
                 28 => body == &[0x40, 1],
                 34 | 17513 | 17613 => {
                     body.len() >= 3
