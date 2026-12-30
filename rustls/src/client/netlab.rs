@@ -2,10 +2,12 @@
 //! Use disabled resumption for repeatable offers. ECH, QUIC and active
 //! resumption are rejected while hooks are installed.
 
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::crypto::{ActiveKeyExchange, SupportedKxGroup};
 use crate::msgs::base::PayloadU8;
 use crate::msgs::codec::Codec;
 use crate::msgs::enums::ExtensionType;
@@ -58,6 +60,18 @@ impl Share {
 /// Implementations must be safe for concurrent connections and redact Debug output.
 /// The callback sees public wire data only. No secret is exported by rustls.
 pub trait SessionIdBinding: fmt::Debug + Send + Sync {
+    /// Start an independent exchange in an explicit first-flight share plan.
+    /// The default uses the configured provider unchanged. A binding which
+    /// needs the same exchange for authentication can supply its own provider
+    /// implementation here. It must use fresh material per connection and
+    /// complete the requested group. Reuse entries do not start an exchange.
+    fn start_key_exchange(
+        &self,
+        group: &dyn SupportedKxGroup,
+    ) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+        group.start()
+    }
+
     /// Create the 16-byte payload for this connection.
     fn auth_payload(&self) -> Result<[u8; 16], Error>;
 

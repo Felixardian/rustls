@@ -349,3 +349,50 @@ fn wire_profile_is_send_only_and_checked_before_binding() {
     client(make()).unwrap();
     assert!(!binding.0.lock().unwrap().is_empty());
 }
+
+#[test]
+fn bound_exchange_must_match_plan_and_is_not_restarted_for_reuse() {
+    use rustls::crypto::{ActiveKeyExchange, SupportedKxGroup};
+
+    #[derive(Debug, Default)]
+    struct Starts(Mutex<Vec<NamedGroup>>);
+    impl SessionIdBinding for Starts {
+        fn start_key_exchange(
+            &self,
+            group: &dyn SupportedKxGroup,
+        ) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(group.name());
+            match group.name() {
+                NamedGroup::X25519 => kx_group::SECP256R1.start(),
+                NamedGroup::secp256r1 => Err(Error::General("start failed".into())),
+                _ => group.start(),
+            }
+        }
+        fn auth_payload(&self) -> Result<[u8; 16], Error> {
+            assert_eq!(*self.0.lock().unwrap(), [H]);
+            Ok([0; 16])
+        }
+        fn session_id(&self, _: &[u8], _: [u8; 16]) -> Result<[u8; 32], Error> {
+            Ok([1; 32])
+        }
+    }
+    let start = |plan| {
+        let mut c = config(plan, Arc::default());
+        let starts = Arc::new(Starts::default());
+        Arc::get_mut(c.hello_hooks.as_mut().unwrap())
+            .unwrap()
+            .binding = Some(starts.clone());
+        (client(c), starts)
+    };
+    let (result, starts) = start(vec![Share::Independent(H), REUSE]);
+    result.unwrap();
+    assert_eq!(*starts.0.lock().unwrap(), [H]);
+    let (result, starts) = start(vec![Share::Independent(H), Share::Independent(X)]);
+    assert!(matches!(result, Err(Error::General(s)) if s == "invalid bound key share"));
+    assert_eq!(*starts.0.lock().unwrap(), [H, X]);
+    let (result, _) = start(vec![Share::Independent(NamedGroup::secp256r1)]);
+    assert!(matches!(result, Err(Error::General(s)) if s == "start failed"));
+}

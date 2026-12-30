@@ -336,9 +336,20 @@ impl KeyShares {
                 })
                 .ok_or_else(|| Error::General("invalid key share group or order".into()))?;
             if let Share::Independent(_) = item {
+                let kx = match config
+                    .hello_hooks
+                    .as_ref()
+                    .and_then(|h| h.binding.as_ref())
+                {
+                    Some(binding) => binding.start_key_exchange(*group)?,
+                    None => group.start()?,
+                };
+                if kx.group() != name || kx.pub_key().is_empty() {
+                    return Err(Error::General("invalid bound key share".into()));
+                }
                 shares.0.push(KeyShare {
                     group: *group,
-                    kx: group.start()?,
+                    kx,
                     component: None,
                 });
             }
