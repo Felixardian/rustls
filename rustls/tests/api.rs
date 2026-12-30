@@ -53,6 +53,10 @@ use super::*;
 
 mod common;
 use common::*;
+
+#[cfg(all(feature = "netlab-hooks", feature = "aws_lc_rs", not(feature = "fips")))]
+#[path = "netlab.rs"]
+mod netlab;
 use provider::cipher_suite;
 use provider::sign::RsaSigningKey;
 

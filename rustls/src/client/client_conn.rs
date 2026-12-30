@@ -194,6 +194,10 @@ pub struct ClientConfig {
     /// The default is [`PostQuantumAndClassical`].
     pub kx_selector: &'static dyn KeyShareSelector,
 
+    /// Optional first-flight customization. Disabled by default.
+    #[cfg(feature = "netlab-hooks")]
+    pub hello_hooks: Option<Arc<super::netlab::ClientHelloHooks>>,
+
     /// The maximum size of plaintext input to be emitted in a single TLS record.
     /// A value of None is equivalent to the [TLS maximum] of 16 kB.
     ///

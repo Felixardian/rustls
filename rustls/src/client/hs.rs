@@ -144,6 +144,18 @@ impl ClientHelloInput {
         extra_exts: ClientExtensionsInput<'static>,
         cx: &mut ClientContext<'_>,
     ) -> NextStateOrError<'static> {
+        #[cfg(feature = "netlab-hooks")]
+        if self.config.hello_hooks.is_some()
+            && (cx.common.is_quic()
+                || !self.config.needs_key_share()
+                || self.config.ech_mode.is_some()
+                || self.resuming.is_some())
+        {
+            return Err(Error::General(
+                "ClientHello hooks require fresh TLS 1.3-capable TCP without ECH".into(),
+            ));
+        }
+
         let mut transcript_buffer = HandshakeHashBuffer::new();
         if self
             .config
@@ -374,6 +386,13 @@ fn emit_client_hello_for_retry(
         compression_methods: vec![Compression::Null],
         extensions: exts,
     };
+
+    #[cfg(feature = "netlab-hooks")]
+    if let Some(hooks) = &config.hello_hooks {
+        hooks.apply(&mut chp_payload, retryreq.is_some())?;
+        // HRR checks the echo and reuses the first flight's final session id.
+        input.session_id = chp_payload.session_id;
+    }
 
     let ech_grease_ext = config
         .ech_mode

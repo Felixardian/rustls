@@ -171,6 +171,8 @@ impl ConfigBuilder<ClientConfig, WantsClientCert> {
             check_selected_alpn: true,
             resumption: Resumption::default(),
             kx_selector: &PostQuantumAndClassical,
+            #[cfg(feature = "netlab-hooks")]
+            hello_hooks: None,
             max_fragment_size: None,
             client_auth_cert_resolver,
             versions: self.state.versions,

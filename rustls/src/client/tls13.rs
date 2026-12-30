@@ -256,6 +256,15 @@ impl KeyShares {
         server_name: &ServerName<'_>,
         config: &ClientConfig,
     ) -> Result<Self, Error> {
+        #[cfg(feature = "netlab-hooks")]
+        if let Some(plan) = config
+            .hello_hooks
+            .as_ref()
+            .and_then(|h| h.key_shares.as_deref())
+        {
+            return Self::planned(config, plan);
+        }
+
         let supported = &config.provider.kx_groups;
         let hint = config
             .resumption
@@ -305,6 +314,49 @@ impl KeyShares {
             });
         }
 
+        Ok(shares)
+    }
+
+    #[cfg(feature = "netlab-hooks")]
+    fn planned(config: &ClientConfig, plan: &[super::netlab::Share]) -> Result<Self, Error> {
+        use super::netlab::Share;
+
+        let mut shares = Self(Vec::new());
+        // A subsequence, as required by RFC 8446 section 4.2.8. Never sort an
+        // invalid request into a different offer or silently skip a group.
+        let mut supported = config.provider.kx_groups.iter();
+        for (i, &item) in plan.iter().enumerate() {
+            let name = item.group();
+            let group = supported
+                .find(|g| g.name() == name && g.usable_for_version(ProtocolVersion::TLSv1_3))
+                .filter(|_| {
+                    !plan[..i]
+                        .iter()
+                        .any(|s| s.group() == name)
+                })
+                .ok_or_else(|| Error::General("invalid key share group or order".into()))?;
+            if let Share::Independent(_) = item {
+                shares.0.push(KeyShare {
+                    group: *group,
+                    kx: group.start()?,
+                    component: None,
+                });
+            }
+        }
+
+        // Resolve after starting all independent exchanges so either group
+        // can appear first. Retain the normal take()/complete() path.
+        for &item in plan {
+            if let Share::Reuse { group, from } = item {
+                let source = shares
+                    .0
+                    .iter_mut()
+                    .find(|s| s.kx.group() == from)
+                    .filter(|s| matches!(s.kx.hybrid_component(), Some((g, _)) if g == group))
+                    .ok_or_else(|| Error::General("missing or incompatible hybrid share".into()))?;
+                source.component = config.find_kx_group(group, ProtocolVersion::TLSv1_3);
+            }
+        }
         Ok(shares)
     }
 
